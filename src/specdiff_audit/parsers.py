@@ -103,6 +103,8 @@ def parse_json_spec(text: str, source_label: str) -> tuple[Any, dict[str, int]]:
         raise InputError(
             f"Malformed JSON in {safe_label} at line {exc.lineno}, column {exc.colno}: {exc.msg}"
         ) from exc
+    except RecursionError:
+        raise InputError(f"JSON nesting in {safe_label} is too deep to parse safely.") from None
 
     line_hints: dict[str, int] = {}
     key_re = re.compile(r'"([^"\\]+)"\s*:')

@@ -5,6 +5,12 @@ All notable changes to `specdiff-audit` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-20
+
+### Fixed
+- Numeric comparisons are exact: integers above 2**53 in JSON (`9007199254740993` vs `9007199254740992`) and in CSV/Markdown cells are no longer reported as `CLEAN`; tolerances use the exact difference.
+- Pathologically nested JSON now fails cleanly with exit code `2` instead of a `RecursionError` traceback that exited `1` (the "drift" code).
+
 ## [0.1.0] - 2026-12-20
 
 ### Added

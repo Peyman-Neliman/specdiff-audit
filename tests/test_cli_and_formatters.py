@@ -50,7 +50,7 @@ def test_cli_examples_csv_table_and_no_fail(capsys: pytest.CaptureFixture[str]) 
     code = main(["diff", old_csv, new_csv, "--key-col", "sku"])
     assert code == int(ExitCode.DRIFT)
     out = capsys.readouterr().out
-    assert "specdiff-audit v0.1.0 | kind=csv | key=sku" in out
+    assert f"specdiff-audit v{__version__} | kind=csv | key=sku" in out
     assert "PRO-01.usd_mo" in out
     assert "+6 (+20.69%)" in out
     assert "LEGACY-01" in out

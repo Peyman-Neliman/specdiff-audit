@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import fnmatch
 import json
-import math
 import re
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +35,7 @@ from specdiff_audit.redactor import (
     redact_text,
 )
 
-TOOL_VERSION = "0.1.0"
+TOOL_VERSION = "0.1.1"
 
 _NUM_TOKEN_RE = re.compile(
     r"^([$€£])?([+-]?(?:0(?:\.\d+)?|[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?|[1-9]\d*(?:\.\d+)?))"
@@ -90,8 +90,12 @@ def _normalize_text(value: str, options: DiffOptions) -> str:
     return out
 
 
-def _parse_numeric_token(text: str) -> tuple[float, str, str] | None:
-    """Parse numeric strings with optional identical currency prefix or unit suffix."""
+def _parse_numeric_token(text: str) -> tuple[Decimal, str, str] | None:
+    """Parse numeric strings with optional identical currency prefix or unit suffix.
+
+    Values are parsed as exact Decimals: float() would collapse integers above 2**53
+    (IDs, account numbers, micro-unit amounts) into "equal" values and hide real drift.
+    """
     match = _NUM_TOKEN_RE.fullmatch(text.strip())
     if not match:
         return None
@@ -99,34 +103,51 @@ def _parse_numeric_token(text: str) -> tuple[float, str, str] | None:
     num_str = match.group(2).replace(",", "")
     unit = (match.group(3) or "").lower()
     try:
-        value = float(num_str)
-    except ValueError:
+        value = Decimal(num_str)
+    except InvalidOperation:
         return None
-    if not math.isfinite(value):
+    if not value.is_finite():
         return None
     return value, prefix, unit
 
 
-def within_tolerance(old_num: float, new_num: float, abs_tol: float, rel_tol: float) -> bool:
-    """Check whether two finite floats are equal or within absolute/relative tolerance."""
-    diff = abs(new_num - old_num)
-    if diff == 0.0:
+def _to_decimal(value: float | Decimal) -> Decimal:
+    """Exact Decimal view of a finite int, float, or Decimal (Decimal(float) is exact)."""
+    return value if isinstance(value, Decimal) else Decimal(value)
+
+
+def within_tolerance(
+    old_num: float | Decimal, new_num: float | Decimal, abs_tol: float, rel_tol: float
+) -> bool:
+    """Check whether two finite numbers are equal or within absolute/relative tolerance.
+
+    The difference is computed exactly, so integers above 2**53 that differ are never
+    treated as equal because of float rounding.
+    """
+    old_d = _to_decimal(old_num)
+    new_d = _to_decimal(new_num)
+    if old_d == new_d:
         return True
+    diff = float(abs(new_d - old_d))
     if abs_tol > 0.0 and diff <= abs_tol + 1e-12:
         return True
     if rel_tol > 0.0:
-        scale = max(abs(old_num), abs(new_num))
+        scale = float(max(abs(old_d), abs(new_d)))
         if scale > 0.0 and diff <= (rel_tol * scale) + 1e-12:
             return True
     return False
 
 
-def _compute_numeric_metrics(old_num: float, new_num: float) -> tuple[float, float | None]:
-    raw_delta = round(new_num - old_num, 10)
+def _compute_numeric_metrics(
+    old_num: float | Decimal, new_num: float | Decimal
+) -> tuple[float, float | None]:
+    old_d = _to_decimal(old_num)
+    exact_delta = _to_decimal(new_num) - old_d
+    raw_delta = round(float(exact_delta), 10)
     delta = 0.0 if raw_delta == 0.0 else raw_delta
-    if old_num == 0.0:
+    if old_d == 0:
         return delta, None
-    raw_pct = round(((new_num - old_num) / abs(old_num)) * 100.0, 4)
+    raw_pct = round(float(exact_delta / abs(old_d)) * 100.0, 4)
     pct = 0.0 if raw_pct == 0.0 else raw_pct
     return delta, pct
 
@@ -347,16 +368,16 @@ class _DiffCollector:
         self.compared_items += 1
 
         if old_type == "number":
-            old_num = float(old_val)
-            new_num = float(new_val)
-            if old_num == new_num:
+            # Exact comparison first: JSON integers are arbitrary-precision Python ints,
+            # and float() would merge e.g. 9007199254740993 and 9007199254740992.
+            if old_val == new_val:
                 return
             if not is_secret_field(path) and within_tolerance(
-                old_num, new_num, self.options.abs_tol, self.options.rel_tol
+                old_val, new_val, self.options.abs_tol, self.options.rel_tol
             ):
                 self.within_tolerance_count += 1
                 return
-            delta, pct = _compute_numeric_metrics(old_num, new_num)
+            delta, pct = _compute_numeric_metrics(old_val, new_val)
             self.entries.append(
                 _make_entry(
                     status=DiffStatus.CHANGED,
@@ -640,7 +661,13 @@ def diff_specs(
     if kind is SpecKind.JSON:
         old_data, old_lines = parse_json_spec(old_text, old_label)
         new_data, new_lines = parse_json_spec(new_text, new_label)
-        collector.compare_json("$", old_data, new_data, old_lines, new_lines)
+        try:
+            collector.compare_json("$", old_data, new_data, old_lines, new_lines)
+        except RecursionError:
+            raise InputError(
+                "JSON nesting is too deep to compare safely "
+                f"({redact_path(old_label)} vs {redact_path(new_label)})."
+            ) from None
     elif kind is SpecKind.CSV:
         old_tab = parse_csv_spec(old_text, old_label, key_col=opts.key_col)
         new_tab = parse_csv_spec(new_text, new_label, key_col=opts.key_col or old_tab.key_col)

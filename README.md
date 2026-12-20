@@ -85,7 +85,7 @@ specdiff-audit diff examples/pricing_v1.csv examples/pricing_v2.csv --key-col sk
 
 <!-- verify-cli: diff examples/pricing_v1.csv examples/pricing_v2.csv --key-col sku -->
 ```text
-specdiff-audit v0.1.0 | kind=csv | key=sku | compared=11 | drifts=5
+specdiff-audit v0.1.1 | kind=csv | key=sku | compared=11 | drifts=5
 ----------------------------------------------------------------------------------------------------------------
 STATUS   PATH             OLD                                NEW                                  DELTA
 ----------------------------------------------------------------------------------------------------------------
@@ -106,7 +106,7 @@ specdiff-audit diff examples/api_sla_v1.md examples/api_sla_v2.md --abs-tol 5
 
 <!-- verify-cli: diff examples/api_sla_v1.md examples/api_sla_v2.md --abs-tol 5 -->
 ```text
-specdiff-audit v0.1.0 | kind=markdown | key=endpoint | tol=abs:5 | compared=12 | within_tol=5 | drifts=2
+specdiff-audit v0.1.1 | kind=markdown | key=endpoint | tol=abs:5 | compared=12 | within_tol=5 | drifts=2
 --------------------------------------------------------------------------
 STATUS   PATH               OLD      NEW           DELTA
 --------------------------------------------------------------------------

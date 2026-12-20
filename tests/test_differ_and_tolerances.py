@@ -167,3 +167,38 @@ def test_kv_diff_with_tolerances_and_add_remove() -> None:
     assert by_path["server.deprecated"].status is DiffStatus.REMOVED
     assert by_path["server.workers"].status is DiffStatus.ADDED
     assert "server.timeout_s" not in by_path
+
+
+def test_large_json_integers_are_compared_exactly() -> None:
+    # float() would merge these two values (2**53 + 1 vs 2**53) and report CLEAN.
+    report = diff_specs('{"id": 9007199254740993}', '{"id": 9007199254740992}', kind=SpecKind.JSON)
+    assert [e.path for e in report.entries] == ["$.id"]
+    assert report.entries[0].numeric_delta == -1.0
+
+
+def test_large_integer_csv_cells_are_compared_exactly() -> None:
+    report = diff_specs(
+        "account,balance\nA,12345678901234567\n",
+        "account,balance\nA,12345678901234568\n",
+        kind=SpecKind.CSV,
+    )
+    assert len(report.entries) == 1
+    assert report.entries[0].numeric_delta == 1.0
+
+
+def test_numerically_equal_cells_stay_clean() -> None:
+    report = diff_specs("sku,price\nA,1.10\n", "sku,price\nA,1.1\n", kind=SpecKind.CSV)
+    assert report.entries == ()
+
+
+def test_tolerance_uses_exact_difference_for_large_integers() -> None:
+    assert within_tolerance(9007199254740993, 9007199254740992, abs_tol=0.5, rel_tol=0.0) is False
+    assert within_tolerance(9007199254740993, 9007199254740992, abs_tol=1.0, rel_tol=0.0) is True
+
+
+def test_pathologically_deep_json_is_an_input_error() -> None:
+    with pytest.raises(InputError, match="too deep"):
+        diff_specs("[" * 100_000, "[]", kind=SpecKind.JSON)
+    deep = '{"a":' * 3000 + "1" + "}" * 3000
+    with pytest.raises(InputError, match="too deep"):
+        diff_specs(deep, deep.replace("1", "2", 1), kind=SpecKind.JSON)
