@@ -1,0 +1,22 @@
+{
+  "generated_at": "2026-11-01T00:00:00Z",
+  "service": "gateway-api",
+  "pricing": {
+    "tier_a": 1.5,
+    "tier_b": 0.2
+  },
+  "limits": [
+    {
+      "name": "burst",
+      "rate": 120
+    },
+    {
+      "name": "sustained",
+      "rate": 60
+    }
+  ],
+  "features": {
+    "streaming": true,
+    "legacy_v0": true
+  }
+}

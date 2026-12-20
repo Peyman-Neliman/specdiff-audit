@@ -1,0 +1,16 @@
+name: Format or Feature Request
+description: Request a new spec format, tolerance rule, or output formatter enhancement
+labels: ["enhancement", "triage"]
+body:
+  - type: textarea
+    id: feature_details
+    attributes:
+      label: Feature or format details
+      description: Describe the spec format, diff rule, or output option you need (keep zero runtime dependencies in mind).
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Example before/after spec snippet (synthetic, no secrets)
+      render: text
