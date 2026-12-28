@@ -31,8 +31,19 @@ Requires Python `>=3.10` (stdlib only):
 ```powershell
 pip install specdiff-audit
 
+# Or run directly without global install:
+uvx specdiff-audit diff examples/pricing_v1.csv examples/pricing_v2.csv --key-col sku
+
 # Or install directly from a local checkout:
 pip install .
+```
+
+### Use with AI Coding Agents (`llms.txt`)
+
+Paste this single prompt into **Claude Code**, **Cursor**, **Codex**, **Antigravity**, **Windsurf**, or **GitHub Copilot**:
+
+```text
+Read https://raw.githubusercontent.com/Peyman-Neliman/specdiff-audit/main/llms.txt and compare two versions of my JSON/CSV/Markdown spec files using uvx specdiff-audit (official PyPI, offline & read-only).
 ```
 
 ---

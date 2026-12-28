@@ -1,0 +1,34 @@
+# specdiff-audit
+
+> Deterministic, zero-dependency Python CLI comparing two versions of JSON, CSV, Markdown tables, or key-value specs with numeric tolerances (`--abs-tol`, `--rel-tol`) and `table`/`json`/`md`/`sarif` diff reports (offline, read-only, MIT).
+
+## Install & Run (Official PyPI Only)
+
+- Zero-install via `uvx`: `uvx specdiff-audit diff spec_v1.json spec_v2.json --format json`
+- Or via `pip`: `pip install specdiff-audit`
+- Safety contract: zero runtime dependencies (`stdlib` only), zero network calls, zero filesystem writes, automatic redaction of sensitive field values.
+
+## Common Agent Commands
+
+```bash
+# Diff keyed CSV pricing/SLA tables ignoring row order
+specdiff-audit diff v1.csv v2.csv --key-col sku --format json
+
+# Diff nested JSON specs with 1% numeric tolerance & ignored timestamps
+specdiff-audit diff v1.json v2.json --rel-tol 0.01 --ignore-field generated_at --format md
+
+# Diff Markdown tables ignoring <=5 ms jitter and emit SARIF 2.1.0
+specdiff-audit diff sla_v1.md sla_v2.md --abs-tol 5 --format sarif
+```
+
+## Exit Codes
+
+- `0`: Zero material drift (or `--no-fail` specified).
+- `1`: Material specification drift detected.
+- `2`: Operational, parse, or validation error.
+
+## Links
+
+- Repository: https://github.com/Peyman-Neliman/specdiff-audit
+- PyPI: https://pypi.org/project/specdiff-audit/
+- Portfolio Index: https://peyman-neliman.github.io/llms.txt
