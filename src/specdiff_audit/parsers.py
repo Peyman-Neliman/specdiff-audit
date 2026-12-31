@@ -5,18 +5,30 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
+import os
 import re
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from specdiff_audit.models import InputError, KVSpec, SpecKind, TabularSpec
+from specdiff_audit._paths import path_kind, safe_resolve, spec_extension
+from specdiff_audit.models import (
+    InputError,
+    KVSpec,
+    SpecKind,
+    TabularSpec,
+    UnsupportedContentError,
+)
 from specdiff_audit.redactor import redact_path, redact_text
 
-MAX_SPEC_BYTES = 10 * 1024 * 1024  # 10 MiB bounded read safety cap
+MAX_SPEC_BYTES = 5 * 1024 * 1024  # 5 MiB bounded read safety cap
+_UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
 
 _EXT_MAP: dict[str, SpecKind] = {
     ".json": SpecKind.JSON,
     ".csv": SpecKind.CSV,
+    ".tsv": SpecKind.CSV,
     ".md": SpecKind.MARKDOWN,
     ".markdown": SpecKind.MARKDOWN,
     ".yml": SpecKind.KV,
@@ -26,34 +38,45 @@ _EXT_MAP: dict[str, SpecKind] = {
     ".cfg": SpecKind.KV,
     ".conf": SpecKind.KV,
     ".env": SpecKind.KV,
+    ".kv": SpecKind.KV,
     ".properties": SpecKind.KV,
     ".txt": SpecKind.KV,
 }
 
 _MD_DELIM_CELL_RE = re.compile(r"^:?-{1,}:?$")
-_MD_HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*#*$")
+_MD_HEADING_RE = re.compile(r"^#{1,6}\s+(\S.*)$")
 _SECTION_RE = re.compile(r"^\[([^\[\]\r\n]+)\]$")
 _LIST_ITEM_RE = re.compile(r"^-\s+(.*)$")
 
 
 def read_text_bounded(path: Path, max_bytes: int = MAX_SPEC_BYTES) -> tuple[str, bool]:
-    """Read a UTF-8 text file safely with size cap and UTF-8 BOM detection."""
+    """Read a UTF-8 text file safely with Policy P1, size cap, UTF-16 hint, and BOM detection."""
     safe_path = redact_path(str(path))
-    if not path.exists():
+    resolved = safe_resolve(path)
+    found = path_kind(resolved, safe_path)
+    if not found:
         raise InputError(f"File not found: {safe_path}")
-    if not path.is_file():
+    if found != "file":
         raise InputError(f"Not a regular file: {safe_path}")
     try:
-        size = path.stat().st_size
+        with resolved.open("rb") as fh:
+            if os.fstat(fh.fileno()).st_size > max_bytes:
+                raise InputError(
+                    f"File exceeds {max_bytes // (1024 * 1024)} MiB safety limit: {safe_path}"
+                )
+            raw = fh.read(max_bytes + 1)
     except OSError as exc:
-        raise InputError(f"Cannot stat file {safe_path}: {redact_text(str(exc))}") from exc
-    if size > max_bytes:
+        reason = exc.strerror or type(exc).__name__
+        raise InputError(f"Cannot read file {safe_path}: {redact_text(reason)}") from None
+
+    if len(raw) > max_bytes:
         raise InputError(f"File exceeds {max_bytes // (1024 * 1024)} MiB safety limit: {safe_path}")
 
-    try:
-        raw = path.read_bytes()
-    except OSError as exc:
-        raise InputError(f"Cannot read file {safe_path}: {redact_text(str(exc))}") from exc
+    if raw[:2] in _UTF16_BOMS:
+        raise InputError(
+            f"File is not valid UTF-8 ({safe_path}): it is UTF-16, typical of Windows "
+            "PowerShell 5.1 '>' or Out-File; re-save it as UTF-8"
+        )
 
     has_bom = raw.startswith(b"\xef\xbb\xbf")
     payload = raw[3:] if has_bom else raw
@@ -69,8 +92,8 @@ def detect_kind(old_path: Path, new_path: Path, requested: SpecKind) -> SpecKind
     if requested is not SpecKind.AUTO:
         return requested
 
-    old_kind = _EXT_MAP.get(old_path.suffix.lower())
-    new_kind = _EXT_MAP.get(new_path.suffix.lower())
+    old_kind = _EXT_MAP.get(spec_extension(old_path))
+    new_kind = _EXT_MAP.get(spec_extension(new_path))
 
     if old_kind is not None and new_kind is not None:
         if old_kind is not new_kind:
@@ -94,17 +117,29 @@ def _reject_non_finite(token: str) -> Any:
     raise InputError(f"Non-standard JSON numeric literal not allowed: {token}")
 
 
+def _finite_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):  # e.g. 1e400: comparing infinities would hide a real change
+        raise InputError(f"JSON number is out of range: {token[:40]}")
+    return value
+
+
 def parse_json_spec(text: str, source_label: str) -> tuple[Any, dict[str, int]]:
-    """Parse JSON text strictly (rejecting NaN/Infinity) and capture key line hints."""
+    """Parse JSON text strictly (rejecting NaN/Infinity and >4300-digit ints) with line hints."""
     safe_label = redact_path(source_label)
     try:
-        data = json.loads(text, parse_constant=_reject_non_finite)
+        data = json.loads(text, parse_constant=_reject_non_finite, parse_float=_finite_float)
     except json.JSONDecodeError as exc:
         raise InputError(
             f"Malformed JSON in {safe_label} at line {exc.lineno}, column {exc.colno}: {exc.msg}"
         ) from exc
     except RecursionError:
         raise InputError(f"JSON nesting in {safe_label} is too deep to parse safely.") from None
+    except ValueError as exc:
+        raise InputError(
+            f"JSON numeric value exceeds safe integer digit limit in {safe_label}: "
+            f"{redact_text(str(exc))}"
+        ) from None
 
     line_hints: dict[str, int] = {}
     key_re = re.compile(r'"([^"\\]+)"\s*:')
@@ -115,18 +150,49 @@ def parse_json_spec(text: str, source_label: str) -> tuple[Any, dict[str, int]]:
     return data, line_hints
 
 
-def parse_csv_spec(text: str, source_label: str, key_col: str | None = None) -> TabularSpec:
-    """Parse RFC 4180 CSV text into a keyed table preserving row line numbers."""
+def _detect_csv_delimiter(text: str, source_label: str) -> str:
+    """Detect tab delimiter for .tsv files or tab-delimited tabular specs."""
+    if source_label.lower().endswith(".tsv"):
+        return "\t"
+    for line in text.splitlines():
+        if line.strip():
+            tabs = line.count("\t")
+            commas = line.count(",")
+            if tabs > 0 and tabs >= commas:
+                return "\t"
+            break
+    return ","
+
+
+def _csv_rows(text: str, delimiter: str, safe_label: str) -> Iterator[tuple[int, list[str]]]:
+    """Yield `(line number, cells)`; csv.Error (oversized or broken cell) is an InputError."""
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
+    try:
+        for row in reader:
+            yield max(1, reader.line_num), row
+    except csv.Error as exc:
+        raise InputError(
+            f"Malformed CSV in {safe_label} near line {reader.line_num} "
+            f"(check for an unclosed quote): {exc}"
+        ) from None
+
+
+def parse_csv_spec(
+    text: str,
+    source_label: str,
+    key_col: str | None = None,
+    delimiter: str | None = None,
+) -> TabularSpec:
+    """Parse RFC 4180 CSV or TSV text into a keyed table preserving row line numbers."""
     safe_label = redact_path(source_label)
-    reader = csv.reader(io.StringIO(text, newline=""))
+    delim = delimiter if delimiter is not None else _detect_csv_delimiter(text, source_label)
     headers: list[str] | None = None
     rows: dict[str, dict[str, str]] = {}
     row_lines: dict[str, int] = {}
     resolved_key: str | None = None
     key_idx = 0
 
-    for raw_row in reader:
-        line_no = max(1, reader.line_num)
+    for line_no, raw_row in _csv_rows(text, delim, safe_label):
         if not raw_row or all(cell.strip() == "" for cell in raw_row):
             continue
 
@@ -247,7 +313,7 @@ def parse_markdown_spec(text: str, source_label: str, key_col: str | None = None
 
         heading_match = _MD_HEADING_RE.match(stripped)
         if heading_match:
-            current_heading = heading_match.group(1).strip()
+            current_heading = heading_match.group(1).rstrip("#").rstrip() or "#"
             idx += 1
             continue
 
@@ -276,9 +342,9 @@ def parse_markdown_spec(text: str, source_label: str, key_col: str | None = None
         idx += 1
 
     if not tables:
-        raise InputError(f"No GFM Markdown pipe table found in {safe_label}")
+        raise UnsupportedContentError(f"No GFM Markdown pipe table found in {safe_label}")
 
-    all_headers: list[str] = []
+    all_headers: dict[str, None] = {}  # insertion-ordered, with fast lookup for wide tables
     rows: dict[str, dict[str, str]] = {}
     row_lines: dict[str, int] = {}
     multi_table = len(tables) > 1
@@ -299,9 +365,7 @@ def parse_markdown_spec(text: str, source_label: str, key_col: str | None = None
         if resolved_key_global is None:
             resolved_key_global = t_key
         key_idx = headers.index(t_key)
-        for h in headers:
-            if h not in all_headers:
-                all_headers.append(h)
+        all_headers.update(dict.fromkeys(headers))
 
         for line_no, cells in table_rows:
             raw_key = cells[key_idx].strip()
@@ -365,10 +429,10 @@ def _split_kv_line(stripped: str) -> tuple[str, str] | None:
     colon_pos = -1
     for idx, ch in enumerate(stripped):
         if ch == ":":
-            next_slice = stripped[idx + 1 :]
-            if next_slice.startswith("//"):
+            if stripped.startswith("//", idx + 1):
                 continue
-            if not next_slice or next_slice[0].isspace() or eq_pos == -1:
+            following = stripped[idx + 1 : idx + 2]
+            if not following or following.isspace() or eq_pos == -1:
                 colon_pos = idx
                 break
 
@@ -387,14 +451,32 @@ def _split_kv_line(stripped: str) -> tuple[str, str] | None:
     return None
 
 
+def _opens_block(text: str, value: str) -> bool:
+    """`key:` without a value starts a nested block; `key=` is an empty assignment."""
+    return value == "" and ":" in text and "=" not in text.split(":", 1)[0]
+
+
+def _clean_key(raw_key: str) -> str:
+    return raw_key.strip().strip('"').strip("'")
+
+
 def parse_kv_spec(text: str, source_label: str) -> KVSpec:
     """Parse INI, TOML-like, .env, or simple indented YAML-like key-value specs."""
     safe_label = redact_path(source_label)
     values: dict[str, str] = {}
     line_map: dict[str, int] = {}
     section_prefix = ""
-    indent_stack: list[tuple[int, str]] = []
+    # (indent, name, is_list_item): a list item is on the stack as "[index]", so that the keys of
+    # one list item never overwrite the keys of another one.
+    indent_stack: list[tuple[int, str, bool]] = []
     list_counters: dict[str, int] = {}
+
+    def full_name(leaf: str = "") -> str:
+        name = section_prefix
+        for _indent, part, is_item in (*indent_stack, (0, leaf, False)):
+            if part:
+                name += part if is_item or not name else f".{part}"
+        return name
 
     for line_no, raw_line in enumerate(text.splitlines(), start=1):
         expanded = raw_line.replace("\t", "    ")
@@ -413,35 +495,45 @@ def parse_kv_spec(text: str, source_label: str) -> KVSpec:
         indent = len(expanded) - len(expanded.lstrip(" "))
         while indent_stack and indent <= indent_stack[-1][0]:
             # Keep parent when this is a list item aligned at the same indent as the parent
-            if stripped.startswith("- ") and indent == indent_stack[-1][0]:
+            parent_indent, _name, is_item = indent_stack[-1]
+            if stripped.startswith("- ") and indent == parent_indent and not is_item:
                 break
             indent_stack.pop()
 
         list_match = _LIST_ITEM_RE.fullmatch(stripped)
         if list_match:
-            parent_parts = [p for p in (section_prefix, *(k for _, k in indent_stack)) if p]
-            parent_key = ".".join(parent_parts) if parent_parts else "items"
+            parent_key = full_name()
             item_idx = list_counters.get(parent_key, 0)
             list_counters[parent_key] = item_idx + 1
-            full_key = f"{parent_key}[{item_idx}]"
+            indent_stack.append(
+                (indent, f"[{item_idx}]" if parent_key else f"items[{item_idx}]", True)
+            )
+            full_key = full_name()
             values[full_key] = _strip_inline_comment(list_match.group(1))
             line_map[full_key] = line_no
+            item_text = list_match.group(1)
+            item_kv = _split_kv_line(item_text)
+            if item_kv is not None and _opens_block(item_text, _strip_inline_comment(item_kv[1])):
+                # `- name:` opens a block at the column of `name`, inside this list item.
+                column = indent + len(stripped) - len(item_text)
+                indent_stack.append((column, _clean_key(item_kv[0]), False))
             continue
 
         split = _split_kv_line(stripped)
         if split is None:
-            raise InputError(f"Unparseable key-value syntax at line {line_no} in {safe_label}")
+            raise UnsupportedContentError(
+                f"Unparseable key-value syntax at line {line_no} in {safe_label}"
+            )
 
         raw_key, raw_val = split
-        clean_key = raw_key.strip().strip('"').strip("'")
+        clean_key = _clean_key(raw_key)
         clean_val = _strip_inline_comment(raw_val)
 
-        if clean_val == "" and ":" in stripped and "=" not in stripped.split(":", 1)[0]:
-            indent_stack.append((indent, clean_key))
+        if _opens_block(stripped, clean_val):
+            indent_stack.append((indent, clean_key, False))
             continue
 
-        parts = [p for p in (section_prefix, *(k for _, k in indent_stack), clean_key) if p]
-        full_key = ".".join(parts)
+        full_key = full_name(clean_key)
         values[full_key] = clean_val
         line_map[full_key] = line_no
 

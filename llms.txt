@@ -1,6 +1,6 @@
 # specdiff-audit
 
-> Deterministic, zero-dependency Python CLI comparing two versions of JSON, CSV, Markdown tables, or key-value specs with numeric tolerances (`--abs-tol`, `--rel-tol`) and `table`/`json`/`md`/`sarif` diff reports (offline, read-only, MIT).
+> Deterministic, zero-dependency Python CLI comparing JSON, CSV/TSV, Markdown tables, KV specs, or whole spec directories with per-field `--policy` tolerances, `--only-status`, and `table`/`json`/`md`/`sarif` outputs (offline, read-only, MIT).
 
 ## Install & Run (Official PyPI Only)
 
@@ -11,14 +11,14 @@
 ## Common Agent Commands
 
 ```bash
-# Diff keyed CSV pricing/SLA tables ignoring row order
+# Diff keyed CSV/TSV pricing or SLA tables ignoring row order
 specdiff-audit diff v1.csv v2.csv --key-col sku --format json
 
-# Diff nested JSON specs with 1% numeric tolerance & ignored timestamps
-specdiff-audit diff v1.json v2.json --rel-tol 0.01 --ignore-field generated_at --format md
+# Diff nested JSON specs using a per-field tolerance/severity policy file
+specdiff-audit diff v1.json v2.json --policy policy.json --strict --only-status removed,changed --format json
 
-# Diff Markdown tables ignoring <=5 ms jitter and emit SARIF 2.1.0
-specdiff-audit diff sla_v1.md sla_v2.md --abs-tol 5 --format sarif
+# Audit two spec directories recursively (skips symlinks/junctions & .git/.venv)
+specdiff-audit diff specs_v1/ specs_v2/ --policy policy.json --format sarif
 ```
 
 ## Exit Codes

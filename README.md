@@ -63,16 +63,23 @@ specdiff-audit diff examples/spec_v1.json examples/spec_v2.json --rel-tol 0.01 -
 # Emit SARIF 2.1.0 for GitHub Code Scanning or schema-versioned JSON for scripts
 specdiff-audit diff examples/spec_v1.json examples/spec_v2.json --format sarif --no-fail
 specdiff-audit diff old.ini new.ini --kind kv --ignore-case --ignore-whitespace --format json
+
+# Per-field tolerance & severity policy file + breaking-change status filter
+specdiff-audit diff examples/spec_v1.json examples/spec_v2.json --policy examples/policy.json --only-status removed,changed
+
+# Directory-pair spec auditing (skips symlinks/junctions & .git/.venv automatically)
+specdiff-audit diff specs_v1/ specs_v2/ --policy examples/policy.json --strict --format json
 ```
 
 ### Supported Formats (`--kind auto|json|csv|markdown|kv`)
 
 | Format | Extensions | Structural Matching |
 | :--- | :--- | :--- |
-| **`json`** | `.json` | Recursive dot/bracket path diff (`$.pricing.tier_a`, `$.limits[0].rate`), type changes, numeric deltas |
-| **`csv`** | `.csv` | Keyed row comparison (`--key-col` or first column); UTF-8 BOM, CRLF, and quoted-comma safe |
+| **`json`** | `.json` | Recursive dot/bracket path diff (`$.pricing.tier_a`, `$.limits[0].rate`), type changes (`missing` vs `null`), numeric deltas |
+| **`csv`** | `.csv`, `.tsv` | Keyed row comparison (`--key-col` or first column); UTF-8 BOM, CRLF, TSV auto-detection, and quoted-comma safe |
 | **`markdown`** | `.md`, `.markdown` | Extracts GFM pipe tables (`\| col1 \| col2 \|`) for keyed row & per-cell numeric/text diff |
-| **`kv`** | `.yml`, `.yaml`, `.toml`, `.ini`, `.cfg`, `.env`, `.txt` | Clean stdlib parser for `key: value`, `key = value`, `[sections]`, indented YAML-like blocks, and `#` comments |
+| **`kv`** | `.yml`, `.yaml`, `.toml`, `.ini`, `.cfg`, `.conf`, `.env`, `.kv`, `.properties`, `.txt` | Clean stdlib parser for `key: value`, `key = value`, `[sections]`, indented YAML-like blocks, and `#` comments |
+| **`directory`** | *(auto when both paths are dirs)* | Safe lstat-first directory-pair audit returning `added_files`/`removed_files`/`changed_files`/`unchanged_files` and `<rel_file>::<field_path>` drifts |
 
 ### Exit Codes
 
@@ -96,7 +103,7 @@ specdiff-audit diff examples/pricing_v1.csv examples/pricing_v2.csv --key-col sk
 
 <!-- verify-cli: diff examples/pricing_v1.csv examples/pricing_v2.csv --key-col sku -->
 ```text
-specdiff-audit v0.1.1 | kind=csv | key=sku | compared=11 | drifts=5
+specdiff-audit v0.2.0 | kind=csv | key=sku | compared=11 | drifts=5
 ----------------------------------------------------------------------------------------------------------------
 STATUS   PATH             OLD                                NEW                                  DELTA
 ----------------------------------------------------------------------------------------------------------------
@@ -117,7 +124,7 @@ specdiff-audit diff examples/api_sla_v1.md examples/api_sla_v2.md --abs-tol 5
 
 <!-- verify-cli: diff examples/api_sla_v1.md examples/api_sla_v2.md --abs-tol 5 -->
 ```text
-specdiff-audit v0.1.1 | kind=markdown | key=endpoint | tol=abs:5 | compared=12 | within_tol=5 | drifts=2
+specdiff-audit v0.2.0 | kind=markdown | key=endpoint | tol=abs:5 | compared=12 | within_tol=5 | drifts=2
 --------------------------------------------------------------------------
 STATUS   PATH               OLD      NEW           DELTA
 --------------------------------------------------------------------------
@@ -151,6 +158,25 @@ specdiff-audit diff examples/spec_v1.json examples/spec_v2.json --rel-tol 0.01 -
 | `CHANGED` | `$.pricing.tier_a` | 1.5 | 1.8 | +0.3 (+20.00%) |
 ```
 
+### 4. Per-Field Policy File & Breaking-Change Filter (`--policy`, `--only-status`, `exit 1`)
+
+```powershell
+specdiff-audit diff examples/spec_v1.json examples/spec_v2.json --policy examples/policy.json --only-status removed,changed
+```
+
+<!-- verify-cli: diff examples/spec_v1.json examples/spec_v2.json --policy examples/policy.json --only-status removed,changed -->
+```text
+specdiff-audit v0.2.0 | kind=json | compared=10 | within_tol=1 | ignored=1 | drifts=3
+--------------------------------------------------------------------------
+STATUS   PATH                  OLD   NEW    DELTA
+--------------------------------------------------------------------------
+REMOVED  $.features.legacy_v0  true  -      -
+CHANGED  $.pricing.tier_a      1.5   1.8    +0.3 (+20.00%)
+CHANGED  $.pricing.tier_b      0.2   0.201  +0.001 (+0.50%)
+--------------------------------------------------------------------------
+DRIFT: 3 material change(s) detected (0 added, 1 removed, 2 changed) (1 within tolerance, 1 ignored).
+```
+
 ---
 
 ## Privacy, Security & Honest Limitations
@@ -166,8 +192,7 @@ specdiff-audit diff examples/spec_v1.json examples/spec_v2.json --rel-tol 0.01 -
 ## Roadmap to `v1.0.0`
 
 - **`v0.1.0`:** Core `diff` and `version` CLI, JSON/CSV/Markdown/KV parsers, `--abs-tol`/`--rel-tol` tolerances, `--ignore-field`/`--ignore-case`/`--ignore-whitespace`, `table`/`json`/`md`/`sarif` outputs, and automatic secret/path redaction.
-- **`v0.2.0`:** Per-field tolerance policy files (`--policy policy.json`) and status filtering (`--only-status`).
-- **`v0.5.0`:** Directory-pair spec diffing and TSV/custom-delimiter CSV support.
+- **`v0.2.0`:** Declarative per-field policy files (`--policy policy.json` + `--strict`), lstat-first directory-pair spec auditing (`diff dir_v1/ dir_v2/`), `--only-status` filtering, TSV auto-detection, explicit `missing` vs `null` type markers, and Policy P1 hardening.
 - **`v1.0.0`:** Stabilized `schema_version: "1.0"` JSON contract and SARIF rule IDs (`SDA001`–`SDA003`).
 
 ---

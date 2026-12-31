@@ -5,6 +5,19 @@ All notable changes to `specdiff-audit` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-31
+
+### Added
+- Declarative per-field policy files (`--policy policy.json`) with per-path/glob `abs_tol`, `rel_tol`, `ignore`, `severity` (`error|warning|info`), `default_severity`, JSONPath `[*]` array wildcards, and `--strict` warning-failure mode.
+- Directory-pair spec auditing (`specdiff-audit diff dir_v1/ dir_v2/`) using Policy P1 lstat-first safe directory walking (skips symlinks, Windows NTFS junctions, `.git`/`.venv`/`node_modules`, includes `.env`/`dist/`/`build/`, bounded to 500 files / 20,000 entries) with `<rel_file>::<field_path>` entries, file-level drift detection for changed non-table files (filterable via `--ignore-field "README.md::*"`), and additive JSON `directory` manifest.
+- Breaking-change status filter `--only-status added,removed,changed` (comma-separated or repeatable).
+- TSV delimiter auto-detection (`.tsv` extension and tab-delimited specs) and `.kv` extension support.
+- Explicit omitted-vs-null distinction: `ADDED` entries set `old_type="missing"` and `REMOVED` entries set `new_type="missing"`, cleanly separated from explicit `"null"` values.
+
+### Security & Hardening
+- Policy P1 network-safe path resolution (`_paths.py`): blocks UNC, `\\wsl$\`, NT `GLOBALROOT`/MUP prefixes, mapped Windows remote drives (`GetDriveTypeW == 4`), and skips symlinks/junctions during directory walks with zero OS probes on network shares.
+- Bounded 5 MiB reads, actionable UTF-16 BOM hint for Windows PowerShell 5.1, `>4,300`-digit JSON integer guard, linear-time secret & URL-credential redaction, invisible Unicode Tag / Bidi / ANSI output sanitization (`sanitize_output`), and silent exit `2` on closed pipes (`BrokenPipeError`).
+
 ## [0.1.1] - 2026-12-20
 
 ### Fixed

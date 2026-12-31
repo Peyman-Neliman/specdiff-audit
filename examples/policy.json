@@ -1,0 +1,8 @@
+{
+  "default_severity": "warning",
+  "rules": [
+    { "path": "pricing.*", "rel_tol": 0.0, "severity": "error" },
+    { "path": "limits[*].rate", "abs_tol": 100.0, "severity": "warning" },
+    { "path": "generated_at", "ignore": true }
+  ]
+}
