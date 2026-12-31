@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from specdiff_audit.differ import diff_directories, diff_files, diff_specs, load_policy_file
 from specdiff_audit.models import (
-    TOOL_VERSION,
     DiffEntry,
     DiffOptions,
     DiffPolicy,
@@ -17,7 +16,7 @@ from specdiff_audit.models import (
     SpecKind,
 )
 
-__version__ = TOOL_VERSION
+__version__ = "0.2.0"
 
 __all__ = [
     "DiffEntry",

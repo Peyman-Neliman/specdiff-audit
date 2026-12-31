@@ -64,7 +64,7 @@ jobs:
         run: |
           git fetch origin main --depth=50 || true
           git merge-base --is-ancestor HEAD origin/main
-          python -c "import pathlib, re, tomllib; tag = '${GITHUB_REF_NAME}'; assert tag.startswith('v'), tag; ver = tag[1:]; pyproj = tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']['version']; init_txt = pathlib.Path('src/specdiff_audit/__init__.py').read_text(encoding='utf-8'); m = re.search(r'__version__\s*=\s*\"([^\"]+)\"', init_txt); assert m, 'missing __version__'; assert ver == pyproj == m.group(1), f'Version mismatch: tag={ver}, pyproject={pyproj}, init={m.group(1)}'; print(f'Verified version {ver}')"
+          python -c "import os, pathlib, re, tomllib; tag = os.environ['GITHUB_REF_NAME']; assert tag.startswith('v'), tag; ver = tag[1:]; pyproj = tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']['version']; init_txt = pathlib.Path('src/specdiff_audit/__init__.py').read_text(encoding='utf-8'); m = re.search(r'__version__\s*=\s*\"([^\"]+)\"', init_txt); assert m, 'missing __version__'; assert ver == pyproj == m.group(1), f'Version mismatch: tag={ver}, pyproject={pyproj}, init={m.group(1)}'; print(f'Verified version {ver}')"
 
       - name: Build wheel and sdist
         run: |
